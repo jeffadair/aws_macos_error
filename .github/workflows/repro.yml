@@ -1,0 +1,52 @@
+name: aws-cli-mallocstacklogging-macos26
+# Minimal reproduction: AWS CLI v2 aborts (SIGABRT / exit 134) on macOS 26
+# whenever the MallocStackLogging env var is set. The abort is in Apple's
+# libmalloc stack-logging (uniquing_table_mutator.c) and fires even for
+# `aws --version` — no AWS account, credentials, or network call required.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  repro:
+    # Standard runner = free on PUBLIC repos. Do NOT use macos-26-xlarge (billed).
+    runs-on: macos-26
+    steps:
+      - name: Environment
+        run: |
+          sw_vers
+          aws --version
+
+      - name: Run AWS CLI with and without MallocStackLogging
+        run: |
+          set +e
+
+          echo "::group::baseline — MallocStackLogging unset"
+          aws --version
+          base=$?
+          echo "exit=$base"
+          echo "::endgroup::"
+
+          echo "::group::MallocStackLogging=1 aws --version"
+          MallocStackLogging=1 aws --version
+          msl=$?
+          echo "exit=$msl   (134 = SIGABRT / Abort trap: 6)"
+          echo "::endgroup::"
+
+          echo "::group::MallocStackLogging=1 aws configure list (no creds/network)"
+          MallocStackLogging=1 aws configure list
+          echo "exit=$?"
+          echo "::endgroup::"
+
+          echo "================================================="
+          echo "baseline (unset) exit   : $base   (expected 0)"
+          echo "MallocStackLogging exit : $msl    (expected 134)"
+          echo "================================================="
+
+          if [ "$base" -eq 0 ] && [ "$msl" -eq 134 ]; then
+            echo "::error::REPRODUCED: AWS CLI aborts under MallocStackLogging on macOS $(sw_vers -productVersion)"
+            exit 1
+          fi
+          echo "Did not reproduce (aws patched, or runner image changed)."
